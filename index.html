@@ -259,6 +259,8 @@ table.simple td{font-variant-numeric:tabular-nums}
 .tag.part{background:rgba(245,158,11,.15);color:#fcd34d}
 .tag.adblue{background:rgba(34,211,238,.15);color:#67e8f9}
 .tag.fx{background:rgba(168,85,247,.15);color:#d8b4fe}
+.tag.paid-pro{background:rgba(59,130,246,.18);color:#93c5fd}
+.tag.paid-perso{background:rgba(236,72,153,.18);color:#f9a8d4}
 
 .subform{background:rgba(34,211,238,.06);border:1px dashed rgba(34,211,238,.3);border-radius:10px;padding:10px;margin-top:10px}
 .subform-head{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--accent2);font-weight:600;margin-bottom:8px}
@@ -298,7 +300,7 @@ hr.sep{border:0;border-top:1px solid var(--line);margin:14px 0}
       <div class="kpi">
         <div class="lab">Total dépensé</div>
         <div class="val"><span id="kTotalSpent">—</span></div>
-        <div class="sub">tout confondu</div>
+        <div class="sub" id="kTotalSpentSub">tout confondu</div>
       </div>
       <div class="kpi">
         <div class="lab">Km parcourus</div>
@@ -906,6 +908,33 @@ async function getRate(from, to){
   }
 }
 
+/* Payé par : pro / perso (champ optionnel sur pleins, entretiens, pneus, achats) */
+function paidBySegHtml(id, current){
+  const c = current || '';
+  return `<div style="grid-column:1/-1">
+    <label>Payé par</label>
+    <div class="seg" id="${id}">
+      <button type="button" data-v="" class="${c===''?'active':''}" onclick="segPick(this)">—</button>
+      <button type="button" data-v="pro" class="${c==='pro'?'active':''}" onclick="segPick(this)">💼 Pro</button>
+      <button type="button" data-v="perso" class="${c==='perso'?'active':''}" onclick="segPick(this)">👤 Perso</button>
+    </div>
+  </div>`;
+}
+function segPick(b){ b.parentNode.querySelectorAll('button').forEach(x=>x.classList.remove('active')); b.classList.add('active') }
+function getPaidBy(id){ const b = el(id)?.querySelector('button.active'); return b ? b.dataset.v : '' }
+function paidTag(x){ return x.paidBy==='pro' ? '<span class="tag paid-pro">PRO</span>' : x.paidBy==='perso' ? '<span class="tag paid-perso">PERSO</span>' : '' }
+function paidLabel(x){ return x.paidBy==='pro' ? 'Pro' : x.paidBy==='perso' ? 'Perso' : '' }
+function parsePaidBy(s){ s=String(s||'').trim().toLowerCase(); return s.startsWith('pro')?'pro':s.startsWith('perso')?'perso':'' }
+function paidTotals(){
+  const v = active(); const t = {pro:0, perso:0, none:0};
+  const add = (x,amt)=>{ t[x.paidBy==='pro'?'pro':x.paidBy==='perso'?'perso':'none'] += amt };
+  v.fillups.forEach(x=>add(x, Number(x.totalConverted||0)+Number(x.adblueCostConverted||0)));
+  v.maintenance.forEach(x=>add(x, maintCost(x)));
+  v.tires.forEach(x=>add(x, tireCost(x)));
+  v.purchases.forEach(x=>add(x, purchaseCost(x)));
+  return t;
+}
+
 /* Reusable currency segment HTML + binding */
 function currencySegHtml(id, currentCur){
   const c = currentCur || active().currency || 'CHF';
@@ -1244,6 +1273,7 @@ function openFillupForm(existing){
         <input id="ffLocation" list="ffLocationList" value="${escapeHtml(f.location||'')}" placeholder="Genève, A40, Annemasse..." autocomplete="off"/>
         <datalist id="ffLocationList">${locationOpts.map(s=>`<option value="${escapeHtml(s)}">`).join('')}</datalist>
       </div>
+      ${paidBySegHtml('ffPaid', f.paidBy)}
       <div style="grid-column:1/-1"><label>Notes</label><input id="ffNotes" value="${escapeHtml(f.notes)}" placeholder="Autoroute, voyage..."/></div>
     </div>
     <div class="fxhint" id="ffFxHint"></div>
@@ -1354,6 +1384,7 @@ async function saveFillup(id){
     station: el('ffStation').value.trim(),
     location: el('ffLocation').value.trim(),
     notes: el('ffNotes').value.trim(),
+    paidBy: getPaidBy('ffPaid'),
     adblueLiters: adL, adbluePricePerLiter: adPpl, adblueCost: adC,
     adblueCostConverted: +(adC*rate).toFixed(2)
   };
@@ -1385,6 +1416,7 @@ function openMaintForm(existing){
       ${currencySegHtml('mfCur', m.currency||v.currency)}
       <div><label id="mfPriceLab">Prix (${m.currency||v.currency})</label><input id="mfPrice" type="number" step="0.01" inputmode="decimal" value="${m.price}"/></div>
       <div><label>Notes</label><input id="mfNotes" value="${escapeHtml(m.notes)}" placeholder="Marque produit, garage..."/></div>
+      ${paidBySegHtml('mfPaid', m.paidBy)}
     </div>
     <div class="btn-row" style="margin-top:14px">
       <button class="btn" onclick="saveMaint('${existing?existing.id:''}')">💾 Enregistrer</button>
@@ -1405,7 +1437,8 @@ async function saveMaint(id){
     price,
     currency: fx.cur, rate: fx.rate, fxDate: fx.date, fxSource: fx.source,
     priceConverted: +(price*fx.rate).toFixed(2),
-    notes: el('mfNotes').value.trim()
+    notes: el('mfNotes').value.trim(),
+    paidBy: getPaidBy('mfPaid')
   };
   if(!d.type){ alert('Type requis'); return }
   if(id){ v.maintenance = v.maintenance.map(x=>x.id===id?d:x) } else { v.maintenance.push(d) }
@@ -1439,6 +1472,7 @@ function openTireForm(existing){
       <div><label id="tfPuLab">Prix unitaire (${t.currency||v.currency})</label><input id="tfPu" type="number" step="0.01" inputmode="decimal" value="${t.unitPrice}"/></div>
       <div><label id="tfMntLab">Montage / pneu (${t.currency||v.currency})</label><input id="tfMnt" type="number" step="0.01" inputmode="decimal" value="${t.mountingPrice}"/></div>
       <div style="grid-column:1/-1"><label id="tfTotLab">Total (${t.currency||v.currency}) — auto si vide</label><input id="tfTot" type="number" step="0.01" inputmode="decimal" value="${t.total}"/></div>
+      ${paidBySegHtml('tfPaid', t.paidBy)}
     </div>
     <div class="btn-row" style="margin-top:14px">
       <button class="btn" onclick="saveTire('${existing?existing.id:''}')">💾 Enregistrer</button>
@@ -1472,6 +1506,7 @@ async function saveTire(id){
     brand: el('tfBrand').value.trim(),
     season: el('tfSeason').querySelector('button.active').dataset.v,
     qty, unitPrice:pu, mountingPrice:mnt, total,
+    paidBy: getPaidBy('tfPaid'),
     currency: fx.cur, rate: fx.rate, fxDate: fx.date, fxSource: fx.source,
     totalConverted: +(total*fx.rate).toFixed(2)
   };
@@ -1496,6 +1531,7 @@ function openPurchaseForm(existing){
       ${currencySegHtml('pfCur', p.currency||v.currency)}
       <div><label id="pfPriceLab">Prix (${p.currency||v.currency})</label><input id="pfPrice" type="number" step="0.01" inputmode="decimal" value="${p.price}"/></div>
       <div><label>Notes</label><input id="pfNotes" value="${escapeHtml(p.notes)}"/></div>
+      ${paidBySegHtml('pfPaid', p.paidBy)}
     </div>
     <div class="btn-row" style="margin-top:14px">
       <button class="btn" onclick="savePurchase('${existing?existing.id:''}')">💾 Enregistrer</button>
@@ -1516,7 +1552,8 @@ async function savePurchase(id){
     price,
     currency: fx.cur, rate: fx.rate, fxDate: fx.date, fxSource: fx.source,
     priceConverted: +(price*fx.rate).toFixed(2),
-    notes: el('pfNotes').value.trim()
+    notes: el('pfNotes').value.trim(),
+    paidBy: getPaidBy('pfPaid')
   };
   if(!d.type){ alert('Désignation requise'); return }
   if(id){ v.purchases = v.purchases.map(x=>x.id===id?d:x) } else { v.purchases.push(d) }
@@ -1603,7 +1640,7 @@ function renderFuelList(){
     return `<div class="row-item" onclick='openFillupForm(${JSON.stringify(f).replace(/'/g,"&#39;")})'>
       <div class="dt">${fmtDate(f.date)}<br/><span class="muted">${fmtInt(f.km)} km</span>${distLine}</div>
       <div>
-        <div class="ttl">${fmt(f.liters,2)} L à ${fmt(f.pricePerLiter,3)} ${moneySym(f.currency)}/L ${fuelTag} ${tag} ${adbTag} ${fxTag}</div>
+        <div class="ttl">${fmt(f.liters,2)} L à ${fmt(f.pricePerLiter,3)} ${moneySym(f.currency)}/L ${fuelTag} ${tag} ${adbTag} ${fxTag} ${paidTag(f)}</div>
         ${stationLine}
         ${consNotesLine}
       </div>
@@ -1626,7 +1663,7 @@ function renderMaintList(){
     const amtSub = (m.currency && m.currency!==v.currency) ? `<small>${money(m.price, m.currency)}</small>` : '';
     return `<div class="row-item" onclick='openMaintForm(${JSON.stringify(m).replace(/'/g,"&#39;")})'>
       <div class="dt">${fmtDate(m.date)}<br/><span class="muted">${fmtInt(m.km)} km</span></div>
-      <div><div class="ttl">${escapeHtml(m.type)} ${fxTag}</div><div class="meta">${escapeHtml(m.notes||'')}</div></div>
+      <div><div class="ttl">${escapeHtml(m.type)} ${fxTag} ${paidTag(m)}</div><div class="meta">${escapeHtml(m.notes||'')}</div></div>
       <div class="amt">${amtMain}${amtSub}</div>
     </div>`;
   }).join('');
@@ -1649,7 +1686,7 @@ function renderTireList(){
     return `<div class="row-item" onclick='openTireForm(${JSON.stringify(t).replace(/'/g,"&#39;")})'>
       <div class="dt">${fmtDate(t.date)}<br/><span class="muted">${fmtInt(t.km)} km</span></div>
       <div>
-        <div class="ttl">${escapeHtml(t.brand||'(sans marque)')} ${seasonTag} ${fxTag}</div>
+        <div class="ttl">${escapeHtml(t.brand||'(sans marque)')} ${seasonTag} ${fxTag} ${paidTag(t)}</div>
         <div class="meta">x${t.qty||0} · ${money(t.unitPrice,tcur)} + ${money(t.mountingPrice,tcur)} montage</div>
       </div>
       <div class="amt">${amtMain}${amtSub}</div>
@@ -1672,7 +1709,7 @@ function renderBuyList(){
     const amtSub = (pcur!==v.currency) ? `<small>${money(p.price, pcur)}</small>` : '';
     return `<div class="row-item" onclick='openPurchaseForm(${JSON.stringify(p).replace(/'/g,"&#39;")})'>
       <div class="dt">${fmtDate(p.date)}<br/><span class="muted">${fmtInt(p.km)} km</span></div>
-      <div><div class="ttl">${escapeHtml(p.type)} ${fxTag}</div><div class="meta">${escapeHtml(p.notes||'')}</div></div>
+      <div><div class="ttl">${escapeHtml(p.type)} ${fxTag} ${paidTag(p)}</div><div class="meta">${escapeHtml(p.notes||'')}</div></div>
       <div class="amt">${amtMain}${amtSub}</div>
     </div>`;
   }).join('');
@@ -1913,23 +1950,23 @@ function exportXLSX(){
   const v = active();
   const wb = XLSX.utils.book_new();
   const cur = v.currency;
-  const fuel = [['Date','Kilométrage','Distance','Carburant','Enseigne','Lieu','Devise paiement',`${moneySym(cur)}/L (converti)`,'Litres',`Coût total (${cur})`,`Coût origine`,'Taux','AdBlue L','AdBlue €/L',`AdBlue (${cur})`,'Conso L/100','Type','Notes']];
+  const fuel = [['Date','Kilométrage','Distance','Carburant','Enseigne','Lieu','Devise paiement',`${moneySym(cur)}/L (converti)`,'Litres',`Coût total (${cur})`,`Coût origine`,'Taux','AdBlue L','AdBlue €/L',`AdBlue (${cur})`,'Conso L/100','Type','Notes','Payé par']];
   const sortedAsc = sortedFillups();
   for(let i=0;i<sortedAsc.length;i++){
     const f = sortedAsc[i]; const prev = i>0?sortedAsc[i-1]:null;
     const dist = prev ? (f.km-prev.km) : '';
     const conso = (prev && f.fullTank && dist>0) ? +((f.liters/dist)*100).toFixed(2) : '';
-    fuel.push([f.date,f.km,dist,f.fuel||'',f.station||'',f.location||'',f.currency,+priceConverted(f).toFixed(3),f.liters,+Number(f.totalConverted||f.total).toFixed(2),`${Number(f.total||0).toFixed(2)} ${f.currency}`,f.rate||1,f.adblueLiters||'',f.adbluePricePerLiter||'',+Number(f.adblueCostConverted||0).toFixed(2),conso,f.fullTank?'PLEIN':'APPOINT',f.notes||'']);
+    fuel.push([f.date,f.km,dist,f.fuel||'',f.station||'',f.location||'',f.currency,+priceConverted(f).toFixed(3),f.liters,+Number(f.totalConverted||f.total).toFixed(2),`${Number(f.total||0).toFixed(2)} ${f.currency}`,f.rate||1,f.adblueLiters||'',f.adbluePricePerLiter||'',+Number(f.adblueCostConverted||0).toFixed(2),conso,f.fullTank?'PLEIN':'APPOINT',f.notes||'',paidLabel(f)]);
   }
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(fuel),'Carburant');
-  const m = [['Date','Type',`Prix (${cur})`,'Devise','Prix origine','Taux','Kilométrage','Notes']];
-  [...v.maintenance].sort((a,b)=>a.date.localeCompare(b.date)).forEach(x=>m.push([x.date,x.type,+maintCost(x).toFixed(2),x.currency||cur,x.price,x.rate||1,x.km,x.notes||'']));
+  const m = [['Date','Type',`Prix (${cur})`,'Devise','Prix origine','Taux','Kilométrage','Notes','Payé par']];
+  [...v.maintenance].sort((a,b)=>a.date.localeCompare(b.date)).forEach(x=>m.push([x.date,x.type,+maintCost(x).toFixed(2),x.currency||cur,x.price,x.rate||1,x.km,x.notes||'',paidLabel(x)]));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(m),'Entretiens');
-  const t = [['Date','Marque','Saison','Qté',`Total (${cur})`,'Devise','Total origine','Taux','PU','PU montage','Kilométrage']];
-  [...v.tires].sort((a,b)=>a.date.localeCompare(b.date)).forEach(x=>t.push([x.date,x.brand,x.season,x.qty,+tireCost(x).toFixed(2),x.currency||cur,x.total,x.rate||1,x.unitPrice,x.mountingPrice,x.km]));
+  const t = [['Date','Marque','Saison','Qté',`Total (${cur})`,'Devise','Total origine','Taux','PU','PU montage','Kilométrage','Payé par']];
+  [...v.tires].sort((a,b)=>a.date.localeCompare(b.date)).forEach(x=>t.push([x.date,x.brand,x.season,x.qty,+tireCost(x).toFixed(2),x.currency||cur,x.total,x.rate||1,x.unitPrice,x.mountingPrice,x.km,paidLabel(x)]));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(t),'Pneus');
-  const a = [['Date','Type',`Prix (${cur})`,'Devise','Prix origine','Taux','Kilométrage','Notes']];
-  [...v.purchases].sort((x,y)=>x.date.localeCompare(y.date)).forEach(x=>a.push([x.date,x.type,+purchaseCost(x).toFixed(2),x.currency||cur,x.price,x.rate||1,x.km,x.notes||'']));
+  const a = [['Date','Type',`Prix (${cur})`,'Devise','Prix origine','Taux','Kilométrage','Notes','Payé par']];
+  [...v.purchases].sort((x,y)=>x.date.localeCompare(y.date)).forEach(x=>a.push([x.date,x.type,+purchaseCost(x).toFixed(2),x.currency||cur,x.price,x.rate||1,x.km,x.notes||'',paidLabel(x)]));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(a),'Achats');
   const recap = [
     ['Véhicule',v.name||''],['Type',v.type],['Carburant',v.fuel],['Devise',v.currency],
@@ -1973,13 +2010,13 @@ function importXLSX(ev){
           const type = (getv(r,'Type')||'').toString().toUpperCase();
           const fcur = getv(r,'Devise paiement') || v.currency;
           const rate = parseFloat(getv(r,'Taux')||1);
-          v.fillups.push({id:uid(),date:toISO(getv(r,'Date')),km,liters,pricePerLiter:ppl,total:tot,currency:fcur,rate,totalConverted:+(tot*(rate||1)).toFixed(2),fullTank:type?!(type.includes('APPOINT')||type.includes('PARTIEL')||type.includes('JERRY')):true,notes:getv(r,'Notes')||'',station:getv(r,'Enseigne','Station')||'',location:getv(r,'Lieu','Location','Ville')||'',fuel:getv(r,'Carburant')||'',adblueLiters:parseFloat(getv(r,'AdBlue L')||0),adblueCost:0,adblueCostConverted:parseFloat(getv(r,`AdBlue (${v.currency})`)||0)});
+          v.fillups.push({id:uid(),date:toISO(getv(r,'Date')),km,liters,pricePerLiter:ppl,total:tot,currency:fcur,rate,totalConverted:+(tot*(rate||1)).toFixed(2),fullTank:type?!(type.includes('APPOINT')||type.includes('PARTIEL')||type.includes('JERRY')):true,notes:getv(r,'Notes')||'',station:getv(r,'Enseigne','Station')||'',location:getv(r,'Lieu','Location','Ville')||'',fuel:getv(r,'Carburant')||'',paidBy:parsePaidBy(getv(r,'Payé par')),adblueLiters:parseFloat(getv(r,'AdBlue L')||0),adblueCost:0,adblueCostConverted:parseFloat(getv(r,`AdBlue (${v.currency})`)||0)});
         });
       }
       if(wb.SheetNames.includes('Entretiens')){
         XLSX.utils.sheet_to_json(wb.Sheets['Entretiens'],{defval:''}).forEach(r=>{
           const type = getv(r,'Type'); if(!type) return;
-          v.maintenance.push({id:uid(),date:toISO(getv(r,'Date')),type:type+'',price:parseFloat(getv(r,'Prix',`Prix (${v.currency})`)||0),km:parseFloat(getv(r,'Kilométrage','Km')||0),notes:getv(r,'Notes')||''});
+          v.maintenance.push({id:uid(),date:toISO(getv(r,'Date')),type:type+'',price:parseFloat(getv(r,'Prix',`Prix (${v.currency})`)||0),km:parseFloat(getv(r,'Kilométrage','Km')||0),notes:getv(r,'Notes')||'',paidBy:parsePaidBy(getv(r,'Payé par'))});
         });
       }
       if(wb.SheetNames.includes('Pneus')){
@@ -1989,13 +2026,13 @@ function importXLSX(ev){
           const pu=parseFloat(getv(r,'PU','P.U.',`PU (${v.currency})`)||0);
           const mnt=parseFloat(getv(r,'PU montage','P.U. montage',`PU montage (${v.currency})`)||0);
           const tot = parseFloat(getv(r,'Total','Prix total',`Total (${v.currency})`)||((pu+mnt)*qty));
-          v.tires.push({id:uid(),date:toISO(getv(r,'Date')),brand,season:getv(r,'Saison')||'Eté',unitPrice:pu,mountingPrice:mnt,qty,total:tot,km:parseFloat(getv(r,'Kilométrage','Distance montage')||0)});
+          v.tires.push({id:uid(),date:toISO(getv(r,'Date')),brand,season:getv(r,'Saison')||'Eté',unitPrice:pu,mountingPrice:mnt,qty,total:tot,km:parseFloat(getv(r,'Kilométrage','Distance montage')||0),paidBy:parsePaidBy(getv(r,'Payé par'))});
         });
       }
       if(wb.SheetNames.includes('Achats')){
         XLSX.utils.sheet_to_json(wb.Sheets['Achats'],{defval:''}).forEach(r=>{
           const type = getv(r,'Type'); if(!type) return;
-          v.purchases.push({id:uid(),date:toISO(getv(r,'Date')),type:type+'',price:parseFloat(getv(r,'Prix',`Prix (${v.currency})`)||0),km:parseFloat(getv(r,'Kilométrage','Km')||0),notes:getv(r,'Notes')||''});
+          v.purchases.push({id:uid(),date:toISO(getv(r,'Date')),type:type+'',price:parseFloat(getv(r,'Prix',`Prix (${v.currency})`)||0),km:parseFloat(getv(r,'Kilométrage','Km')||0),notes:getv(r,'Notes')||'',paidBy:parsePaidBy(getv(r,'Payé par'))});
         });
       }
       const allKm = [...v.fillups,...v.maintenance,...v.tires,...v.purchases].map(x=>x.km).filter(x=>x>0);
@@ -2052,6 +2089,10 @@ function renderAll(){
   el('kCostKm').textContent = costPerKm() ? fmt(costPerKm(),3)+' '+moneySym(v.currency) : '—';
   el('kCostKmSub').textContent = moneySym(v.currency)+' / km (carburant)';
   el('kTotalSpent').textContent = money(totalSpent(), v.currency);
+  const pt = paidTotals();
+  el('kTotalSpentSub').textContent = (pt.pro||pt.perso)
+    ? 'Pro '+money(pt.pro, v.currency)+' · Perso '+money(pt.perso, v.currency)+(pt.none?' · non précisé '+money(pt.none, v.currency):'')
+    : 'tout confondu';
   el('kTotalDist').textContent = fmtInt(totalDistance())+' km';
 
   renderFuelList(); renderMaintList(); renderTireList(); renderBuyList();
